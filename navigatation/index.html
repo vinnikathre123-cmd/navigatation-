@@ -1,0 +1,854 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Smart 3D Indoor Navigation</title>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --panel: rgba(15, 23, 42, 0.78);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --primary: #4f46e5;
+      --good: #16a34a;
+      --warn: #f59e0b;
+    }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: Arial, sans-serif; }
+    #container { width: 100%; height: 100%; position: relative; }
+    #panel {
+      position: absolute; top: 14px; left: 14px; width: 330px; max-height: calc(100% - 28px);
+      z-index: 20; overflow-y: auto; border-radius: 12px; padding: 14px;
+      background: var(--panel); backdrop-filter: blur(8px); border: 1px solid rgba(148, 163, 184, 0.2);
+    }
+    h1 { margin: 0 0 10px; font-size: 18px; }
+    .group { margin-bottom: 10px; }
+    .label { font-size: 11px; color: var(--muted); margin-bottom: 4px; display: block; text-transform: uppercase; }
+    input, select, button {
+      width: 100%; box-sizing: border-box; border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 8px; background: rgba(30, 41, 59, 0.6); color: var(--text); padding: 9px 10px; font-size: 13px;
+    }
+    button { cursor: pointer; background: var(--primary); border: none; font-weight: 700; }
+    .row { display: flex; gap: 8px; }
+    .row > * { flex: 1; }
+    .toggle.active { outline: 2px solid #c4b5fd; }
+    #searchResults {
+      position: absolute; width: calc(100% - 28px); max-height: 140px; overflow-y: auto; z-index: 30;
+      border-radius: 8px; border: 1px solid rgba(148, 163, 184, 0.25); background: rgba(15, 23, 42, 0.97); display: none;
+    }
+    .search-item { padding: 8px; cursor: pointer; font-size: 13px; border-bottom: 1px solid rgba(148, 163, 184, 0.12); }
+    .search-item:hover { background: rgba(79, 70, 229, 0.35); }
+    #steps { font-size: 12px; line-height: 1.45; max-height: 170px; overflow: auto; }
+    .step { padding: 7px; border-left: 3px solid #60a5fa; margin-bottom: 7px; background: rgba(30, 41, 59, 0.45); border-radius: 0 6px 6px 0; }
+    .step.active { border-left-color: var(--warn); background: rgba(245, 158, 11, 0.2); }
+    #status { font-size: 12px; color: #bfdbfe; }
+    #routeMeta { font-size: 12px; color: #cbd5e1; line-height: 1.5; }
+    #minimapWrap { position: absolute; right: 14px; bottom: 14px; width: 240px; height: 240px; z-index: 15; border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 12px; overflow: hidden; background: rgba(15, 23, 42, 0.85); }
+    #minimapTitle { position: absolute; top: 6px; left: 8px; font-size: 11px; color: #cbd5e1; z-index: 16; pointer-events: none; }
+    #hint { position: absolute; bottom: 260px; right: 14px; background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.24); border-radius: 8px; padding: 8px 10px; font-size: 12px; color: #cbd5e1; z-index: 20; max-width: 300px; }
+    #popup {
+      position: absolute; display: none; z-index: 40; width: 200px; border-radius: 10px;
+      background: white; color: #0f172a; padding: 10px; box-shadow: 0 8px 22px rgba(2, 6, 23, 0.45);
+    }
+    #popup h3 { font-size: 14px; margin: 0 0 4px; }
+    #popup p { margin: 0 0 8px; font-size: 12px; color: #475569; }
+    #popup .row button { font-size: 12px; padding: 6px 8px; }
+  </style>
+</head>
+<body>
+  <div id="container">
+    <div id="panel">
+      <h1>Smart 3D Indoor Navigator</h1>
+      <div class="group">
+        <label class="label" for="search">Search</label>
+        <input id="search" placeholder="Search locations...">
+        <div id="searchResults"></div>
+      </div>
+      <div class="group">
+        <label class="label">Floor Visibility</label>
+        <div class="row">
+          <button id="f1Btn" class="toggle active" type="button">Floor 1</button>
+          <button id="f2Btn" class="toggle active" type="button">Floor 2</button>
+        </div>
+      </div>
+      <div class="group">
+        <label class="label" for="start">Start</label>
+        <select id="start"></select>
+      </div>
+      <div class="group">
+        <label class="label" for="end">Destination</label>
+        <select id="end"></select>
+      </div>
+      <div class="group row">
+        <button id="routeBtn" type="button">Find Route</button>
+        <button id="autoBtn" type="button" style="background: var(--good);">Auto Follow</button>
+      </div>
+      <div class="group row">
+        <button id="stairsRoute" type="button" class="toggle active">Stairs</button>
+        <button id="elevatorRoute" type="button" class="toggle">Elevator</button>
+      </div>
+      <div class="group row">
+        <button id="mapMode" type="button" class="toggle active">Map</button>
+        <button id="walkMode" type="button" class="toggle">Walk</button>
+        <button id="panoMode" type="button" class="toggle">Panorama</button>
+      </div>
+      <div class="group row">
+        <button id="voiceBtn" type="button" class="toggle active">Voice ON</button>
+        <button id="resetBtn" type="button">Reset View</button>
+      </div>
+      <div class="group" id="status">Ready.</div>
+      <div class="group" id="routeMeta">Distance: -<br>ETA: -<br>Progress: -</div>
+      <div class="group">
+        <label class="label">Directions</label>
+        <div id="steps"></div>
+      </div>
+    </div>
+    <div id="popup">
+      <h3 id="popupTitle"></h3>
+      <p id="popupInfo"></p>
+      <div class="row">
+        <button id="popupSetStart" type="button">Set Start</button>
+        <button id="popupSetEnd" type="button">Navigate</button>
+      </div>
+    </div>
+    <div id="hint">Mode: Map. Click a room to inspect and route. In Walk mode: click scene to lock pointer, use WASD + mouse look.</div>
+    <div id="minimapWrap"><div id="minimapTitle">Mini-map (Top-down)</div></div>
+  </div>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+    import { PointerLockControls } from "three/addons/controls/PointerLockControls.js";
+
+    const NODES = [
+      { id: "f1_rec", name: "Reception", floor: 1, x: -18, y: 0, z: 2, type: "room", color: 0x6366f1, pano: "https://images.unsplash.com/photo-1577412647305-991150c7d163?auto=format&fit=crop&w=2048&q=80" },
+      { id: "f1_hall", name: "Main Hallway", floor: 1, x: -2, y: 0, z: 0, type: "corridor", color: 0x475569 },
+      { id: "f1_cafe", name: "Cafe Corner", floor: 1, x: 18, y: 0, z: 4, type: "room", color: 0x22c55e, pano: "https://images.unsplash.com/photo-1554118811-1e0d58224f24?auto=format&fit=crop&w=2048&q=80" },
+      { id: "f1_lab", name: "Innovation Lab", floor: 1, x: 16, y: 0, z: -15, type: "room", color: 0x8b5cf6, pano: "https://images.unsplash.com/photo-1581092921461-7d65ca45f9f8?auto=format&fit=crop&w=2048&q=80" },
+      { id: "f1_stairs", name: "Stairs L1", floor: 1, x: -2, y: 0, z: -18, type: "stairs", color: 0xf59e0b },
+      { id: "f1_elevator", name: "Elevator L1", floor: 1, x: 7, y: 0, z: -18, type: "elevator", color: 0x38bdf8 },
+      { id: "f2_stairs", name: "Stairs L2", floor: 2, x: -2, y: 12, z: -18, type: "stairs", color: 0xf59e0b },
+      { id: "f2_elevator", name: "Elevator L2", floor: 2, x: 7, y: 12, z: -18, type: "elevator", color: 0x38bdf8 },
+      { id: "f2_hall", name: "Gallery Hallway", floor: 2, x: -2, y: 12, z: 0, type: "corridor", color: 0x475569 },
+      { id: "f2_conf", name: "Conference A", floor: 2, x: -18, y: 12, z: 3, type: "room", color: 0xef4444, pano: "https://images.unsplash.com/photo-1497366811353-6870744d04b2?auto=format&fit=crop&w=2048&q=80" },
+      { id: "f2_exec", name: "Executive Office", floor: 2, x: 18, y: 12, z: 3, type: "room", color: 0xec4899, pano: "https://images.unsplash.com/photo-1497215728101-856f4ea42174?auto=format&fit=crop&w=2048&q=80" },
+      { id: "f2_lounge", name: "Sky Lounge", floor: 2, x: 16, y: 12, z: -14, type: "room", color: 0x06b6d4, pano: "https://images.unsplash.com/photo-1484154218962-a197022b5858?auto=format&fit=crop&w=2048&q=80" }
+    ];
+
+    const EDGES = [
+      { from: "f1_rec", to: "f1_hall", dir: "straight" },
+      { from: "f1_hall", to: "f1_cafe", dir: "right" },
+      { from: "f1_hall", to: "f1_lab", dir: "left" },
+      { from: "f1_hall", to: "f1_stairs", dir: "straight" },
+      { from: "f1_hall", to: "f1_elevator", dir: "right" },
+      { from: "f1_stairs", to: "f2_stairs", dir: "upstairs" },
+      { from: "f1_elevator", to: "f2_elevator", dir: "elevator" },
+      { from: "f2_elevator", to: "f2_hall", dir: "left" },
+      { from: "f2_stairs", to: "f2_hall", dir: "straight" },
+      { from: "f2_hall", to: "f2_conf", dir: "left" },
+      { from: "f2_hall", to: "f2_exec", dir: "right" },
+      { from: "f2_hall", to: "f2_lounge", dir: "straight" }
+    ];
+
+    const byId = new Map(NODES.map((n) => [n.id, n]));
+    const roomNodes = NODES.filter((n) => n.type === "room");
+    const raycaster = new THREE.Raycaster();
+    const mouse = new THREE.Vector2();
+    const keyState = { w: false, a: false, s: false, d: false };
+
+    let mode = "map";
+    let voiceEnabled = true;
+    let selectedNode = null;
+    let path = [];
+    let stepData = [];
+    let activeStep = 0;
+    let autoFollowing = false;
+    let currentFloorVisible = { 1: true, 2: true };
+    let routeLine = null;
+    let gpsMarker = null;
+    let arrowGroup = new THREE.Group();
+    let routeSpheres = [];
+    let walkVelocity = new THREE.Vector3();
+    let walkHeight = 1.7;
+    let preferredVerticalMode = "stairs";
+    let routeDistance = 0;
+
+    const container = document.getElementById("container");
+    const statusEl = document.getElementById("status");
+    const routeMetaEl = document.getElementById("routeMeta");
+    const stepsEl = document.getElementById("steps");
+    const hintEl = document.getElementById("hint");
+    const popup = document.getElementById("popup");
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b1220);
+    scene.fog = new THREE.Fog(0x0b1220, 80, 180);
+    scene.add(arrowGroup);
+
+    const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 1000);
+    camera.position.set(42, 34, 40);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    container.appendChild(renderer.domElement);
+
+    const minimapScene = new THREE.Scene();
+    minimapScene.background = new THREE.Color(0x0f172a);
+    const minimapCamera = new THREE.OrthographicCamera(-35, 35, 35, -35, 0.1, 200);
+    minimapCamera.position.set(0, 90, 0.1);
+    minimapCamera.lookAt(0, 0, 0);
+    const minimapRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    const minimapWrap = document.getElementById("minimapWrap");
+    minimapRenderer.setSize(minimapWrap.clientWidth, minimapWrap.clientHeight);
+    minimapWrap.appendChild(minimapRenderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.target.set(0, 6, 0);
+    controls.minDistance = 15;
+    controls.maxDistance = 120;
+
+    const walkControls = new PointerLockControls(camera, renderer.domElement);
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.58));
+    const light = new THREE.DirectionalLight(0xffffff, 0.92);
+    light.position.set(20, 35, 15);
+    light.castShadow = true;
+    scene.add(light);
+
+    const floorGroups = { 1: new THREE.Group(), 2: new THREE.Group() };
+    const pickables = [];
+    const minimapObjects = [];
+    const nodeTextureLoader = new THREE.TextureLoader();
+
+    function createIconTexture(bgColor, iconChar) {
+      const c = document.createElement("canvas");
+      c.width = 256;
+      c.height = 256;
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = bgColor;
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.fillStyle = "rgba(255,255,255,0.9)";
+      ctx.fillRect(12, 12, c.width - 24, c.height - 24);
+      ctx.fillStyle = "#0f172a";
+      ctx.font = "bold 140px Arial";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(iconChar, c.width / 2, c.height / 2);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    function dist(a, b) {
+      const dx = a.x - b.x;
+      const dy = a.y - b.y;
+      const dz = a.z - b.z;
+      return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    function neighbors(id) {
+      const out = [];
+      EDGES.forEach((e) => {
+        if (preferredVerticalMode === "stairs" && e.dir === "elevator") return;
+        if (preferredVerticalMode === "elevator" && (e.dir === "upstairs" || e.dir === "downstairs")) return;
+        if (e.from === id) out.push(e.to);
+        if (e.to === id) out.push(e.from);
+      });
+      return out;
+    }
+
+    function edgeDir(a, b) {
+      const e = EDGES.find((x) => (x.from === a && x.to === b) || (x.from === b && x.to === a));
+      return e ? e.dir : "straight";
+    }
+
+    function aStar(startId, endId) {
+      const open = [startId];
+      const came = {};
+      const g = {};
+      const f = {};
+      NODES.forEach((n) => { g[n.id] = Infinity; f[n.id] = Infinity; });
+      g[startId] = 0;
+      f[startId] = dist(byId.get(startId), byId.get(endId));
+
+      while (open.length) {
+        open.sort((l, r) => f[l] - f[r]);
+        const current = open.shift();
+        if (current === endId) {
+          const result = [current];
+          let c = current;
+          while (came[c]) { c = came[c]; result.unshift(c); }
+          return result;
+        }
+        neighbors(current).forEach((nId) => {
+          const candidate = g[current] + dist(byId.get(current), byId.get(nId));
+          if (candidate < g[nId]) {
+            came[nId] = current;
+            g[nId] = candidate;
+            f[nId] = candidate + dist(byId.get(nId), byId.get(endId));
+            if (!open.includes(nId)) open.push(nId);
+          }
+        });
+      }
+      return null;
+    }
+
+    function mkFloor(y) {
+      const floor = new THREE.Mesh(
+        new THREE.PlaneGeometry(80, 80),
+        new THREE.MeshPhongMaterial({ color: 0x1e293b, transparent: true, opacity: 0.36, side: THREE.DoubleSide })
+      );
+      floor.rotation.x = -Math.PI / 2;
+      floor.position.y = y - 0.1;
+      return floor;
+    }
+
+    function addNodeMesh(node) {
+      let mesh;
+      if (node.type === "room") {
+        const roomTex = nodeTextureLoader.load(node.pano);
+        roomTex.colorSpace = THREE.SRGBColorSpace;
+        roomTex.minFilter = THREE.LinearFilter;
+        const g = new THREE.PlaneGeometry(8, 5);
+        const m = new THREE.MeshBasicMaterial({ map: roomTex, transparent: true, opacity: 0.98, side: THREE.DoubleSide });
+        mesh = new THREE.Mesh(g, m);
+        mesh.position.set(node.x, node.y + 3.4, node.z);
+      } else if (node.type === "corridor") {
+        const g = new THREE.CircleGeometry(1.7, 28);
+        const m = new THREE.MeshPhongMaterial({ color: node.color, transparent: true, opacity: 0.85 });
+        mesh = new THREE.Mesh(g, m);
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.position.set(node.x, node.y + 0.08, node.z);
+      } else {
+        const icon = node.type === "stairs" ? "S" : "E";
+        const iconTex = createIconTexture(node.type === "stairs" ? "#f59e0b" : "#0ea5e9", icon);
+        const g = new THREE.PlaneGeometry(4.2, 4.2);
+        const m = new THREE.MeshBasicMaterial({ map: iconTex, transparent: true, opacity: 0.97, side: THREE.DoubleSide });
+        mesh = new THREE.Mesh(g, m);
+        mesh.position.set(node.x, node.y + 2.2, node.z);
+      }
+
+      mesh.userData.nodeId = node.id;
+      mesh.userData.baseColor = node.color;
+      mesh.userData.nodeType = node.type;
+      mesh.userData.baseOpacity = mesh.material.opacity;
+      pickables.push(mesh);
+      floorGroups[node.floor].add(mesh);
+
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.8, 1.3, 24),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, transparent: true, opacity: 0.65 })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(node.x, node.y + 0.06, node.z);
+      ring.visible = false;
+      ring.userData.nodeId = node.id;
+      floorGroups[node.floor].add(ring);
+      node._ring = ring;
+
+      const mini = new THREE.Mesh(
+        new THREE.CircleGeometry(0.8, 20),
+        new THREE.MeshBasicMaterial({ color: node.type === "corridor" ? 0x64748b : node.color })
+      );
+      mini.rotation.x = -Math.PI / 2;
+      mini.position.set(node.x, node.floor * 0.2, node.z);
+      minimapScene.add(mini);
+      minimapObjects.push(mini);
+      node._mini = mini;
+    }
+
+    function createBuilding() {
+      floorGroups[1].add(mkFloor(0));
+      floorGroups[2].add(mkFloor(12));
+      const grid1 = new THREE.GridHelper(80, 32, 0x334155, 0x1f2937);
+      const grid2 = grid1.clone();
+      grid1.position.y = 0;
+      grid2.position.y = 12;
+      floorGroups[1].add(grid1);
+      floorGroups[2].add(grid2);
+
+      NODES.forEach(addNodeMesh);
+      scene.add(floorGroups[1]);
+      scene.add(floorGroups[2]);
+
+      const stairRail = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.35, 0.35, 12, 18),
+        new THREE.MeshPhongMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.8 })
+      );
+      stairRail.position.set(-2, 6, -18);
+      scene.add(stairRail);
+      minimapScene.add(new THREE.GridHelper(80, 16, 0x334155, 0x1f2937));
+    }
+
+    function fillSelectors() {
+      const start = document.getElementById("start");
+      const end = document.getElementById("end");
+      roomNodes.forEach((n) => {
+        const a = document.createElement("option");
+        a.value = n.id;
+        a.textContent = `${n.name} (F${n.floor})`;
+        const b = a.cloneNode(true);
+        start.add(a);
+        end.add(b);
+      });
+      start.value = roomNodes[0].id;
+      end.value = roomNodes[roomNodes.length - 1].id;
+    }
+
+    function smoothMoveCamera(targetPos, targetLook, dur = 900) {
+      return new Promise((resolve) => {
+        const startPos = camera.position.clone();
+        const startLook = controls.target.clone();
+        const t0 = performance.now();
+        function tick(now) {
+          const k = Math.min(1, (now - t0) / dur);
+          const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+          camera.position.lerpVectors(startPos, targetPos, e);
+          controls.target.lerpVectors(startLook, targetLook, e);
+          if (k < 1) requestAnimationFrame(tick); else resolve();
+        }
+        requestAnimationFrame(tick);
+      });
+    }
+
+    function clearRouteVisuals() {
+      if (routeLine) scene.remove(routeLine);
+      routeSpheres.forEach((m) => scene.remove(m));
+      routeSpheres = [];
+      while (arrowGroup.children.length) arrowGroup.remove(arrowGroup.children[0]);
+      routeLine = null;
+      NODES.forEach((n) => n._ring.visible = false);
+    }
+
+    function makeArrow(from, to) {
+      const d = new THREE.Vector3(to.x - from.x, to.y - from.y, to.z - from.z).normalize();
+      const arrow = new THREE.ArrowHelper(d, new THREE.Vector3(from.x, from.y + 1.2, from.z), dist(from, to) * 0.78, 0xfbbf24, 2.2, 1.0);
+      arrowGroup.add(arrow);
+    }
+
+    function renderDirections() {
+      stepsEl.innerHTML = "";
+      stepData.forEach((s, i) => {
+        const div = document.createElement("div");
+        div.className = `step ${i === activeStep ? "active" : ""}`;
+        div.textContent = `${i + 1}. ${s.text}`;
+        stepsEl.appendChild(div);
+      });
+      if (stepData.length === 0) stepsEl.innerHTML = "<div class='step'>No active route.</div>";
+    }
+
+    function buildSteps(nodeIds) {
+      stepData = [];
+      routeDistance = 0;
+      for (let i = 0; i < nodeIds.length - 1; i++) {
+        const a = byId.get(nodeIds[i]);
+        const b = byId.get(nodeIds[i + 1]);
+        const dir = edgeDir(a.id, b.id);
+        routeDistance += dist(a, b);
+        let text = "";
+        if (dir === "upstairs") text = "Take stairs up to next floor.";
+        else if (dir === "downstairs") text = "Go downstairs.";
+        else if (dir === "elevator") text = "Take elevator to next floor.";
+        else if (dir === "straight") text = `Continue toward ${b.name}.`;
+        else text = `Turn ${dir} toward ${b.name}.`;
+        stepData.push({ from: a.id, to: b.id, text });
+      }
+      stepData.push({ from: nodeIds[nodeIds.length - 1], to: null, text: `Arrive at ${byId.get(nodeIds[nodeIds.length - 1]).name}.` });
+      activeStep = 0;
+      renderDirections();
+    }
+
+    function speak(text) {
+      if (!voiceEnabled || !window.speechSynthesis) return;
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+    }
+
+    function updateRouteMeta(progress = 0) {
+      if (!path.length) {
+        routeMetaEl.innerHTML = "Distance: -<br>ETA: -<br>Progress: -";
+        return;
+      }
+      const walkingSpeedMps = 1.35;
+      const etaSec = Math.max(1, Math.round(routeDistance / walkingSpeedMps));
+      const mins = Math.floor(etaSec / 60);
+      const secs = etaSec % 60;
+      const etaText = mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+      routeMetaEl.innerHTML = `Distance: ${routeDistance.toFixed(1)}m<br>ETA: ${etaText}<br>Progress: ${Math.round(progress * 100)}%`;
+    }
+
+    async function routeAndVisualize() {
+      const start = document.getElementById("start").value;
+      const end = document.getElementById("end").value;
+      const result = aStar(start, end);
+      clearRouteVisuals();
+      if (!result) {
+        statusEl.textContent = "No route found.";
+        stepData = [];
+        renderDirections();
+        return;
+      }
+      path = result;
+      buildSteps(path);
+      statusEl.textContent = `Route ready with ${path.length - 1} segments.`;
+      updateRouteMeta(0);
+
+      const points = path.map((id) => {
+        const n = byId.get(id);
+        n._ring.visible = true;
+        return new THREE.Vector3(n.x, n.y + 0.8, n.z);
+      });
+      const curve = new THREE.CatmullRomCurve3(points);
+      routeLine = new THREE.Mesh(
+        new THREE.TubeGeometry(curve, 120, 0.42, 10, false),
+        new THREE.MeshPhongMaterial({ color: 0x22d3ee, emissive: 0x0ea5e9, emissiveIntensity: 0.85, transparent: true, opacity: 0.85 })
+      );
+      scene.add(routeLine);
+
+      const startSphere = new THREE.Mesh(new THREE.SphereGeometry(1.2, 24, 24), new THREE.MeshPhongMaterial({ color: 0x10b981, emissive: 0x10b981 }));
+      const endSphere = startSphere.clone();
+      endSphere.material = new THREE.MeshPhongMaterial({ color: 0xef4444, emissive: 0xef4444 });
+      startSphere.position.copy(points[0]);
+      endSphere.position.copy(points[points.length - 1]);
+      scene.add(startSphere, endSphere);
+      routeSpheres.push(startSphere, endSphere);
+
+      for (let i = 0; i < path.length - 1; i++) makeArrow(byId.get(path[i]), byId.get(path[i + 1]));
+      const mid = points[Math.floor(points.length / 2)];
+      await smoothMoveCamera(mid.clone().add(new THREE.Vector3(20, 16, 20)), mid, 900);
+    }
+
+    function makeGpsMarker() {
+      const marker = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.SphereGeometry(0.65, 20, 20), new THREE.MeshPhongMaterial({ color: 0x3b82f6, emissive: 0x3b82f6, emissiveIntensity: 1.4 }));
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.35, 24), new THREE.MeshBasicMaterial({ color: 0x3b82f6, side: THREE.DoubleSide, transparent: true, opacity: 0.55 }));
+      ring.rotation.x = -Math.PI / 2;
+      marker.add(body, ring);
+      marker.visible = false;
+      scene.add(marker);
+      return marker;
+    }
+
+    async function autoFollow() {
+      if (!path.length || autoFollowing) return;
+      if (mode !== "map") await setMode("map");
+      autoFollowing = true;
+      gpsMarker.visible = true;
+      statusEl.textContent = "Auto-follow running...";
+      speak(`Navigation started to ${byId.get(path[path.length - 1]).name}.`);
+
+      for (let i = 0; i < path.length - 1 && autoFollowing; i++) {
+        activeStep = i;
+        renderDirections();
+        speak(stepData[i].text);
+        updateRouteMeta(i / Math.max(1, path.length - 1));
+        const from = byId.get(path[i]);
+        const to = byId.get(path[i + 1]);
+        const steps = 90;
+        for (let j = 0; j <= steps && autoFollowing; j++) {
+          const t = j / steps;
+          const p = new THREE.Vector3(
+            THREE.MathUtils.lerp(from.x, to.x, t),
+            THREE.MathUtils.lerp(from.y, to.y, t),
+            THREE.MathUtils.lerp(from.z, to.z, t)
+          );
+          gpsMarker.position.copy(p).add(new THREE.Vector3(0, 1.0, 0));
+          const look = new THREE.Vector3(
+            THREE.MathUtils.lerp(from.x, to.x, Math.min(1, t + 0.08)),
+            THREE.MathUtils.lerp(from.y, to.y, Math.min(1, t + 0.08)) + 1.5,
+            THREE.MathUtils.lerp(from.z, to.z, Math.min(1, t + 0.08))
+          );
+          camera.position.lerp(new THREE.Vector3(p.x + 4.6, p.y + 5.5, p.z + 4.6), 0.22);
+          controls.target.lerp(look, 0.34);
+          await new Promise((r) => setTimeout(r, 17));
+        }
+      }
+      activeStep = stepData.length - 1;
+      renderDirections();
+      statusEl.textContent = "Arrived at destination.";
+      updateRouteMeta(1);
+      speak("You have arrived at your destination.");
+      setTimeout(() => { gpsMarker.visible = false; }, 1200);
+      autoFollowing = false;
+    }
+
+    function stopAutoFollow() { autoFollowing = false; }
+
+    const panoGroup = new THREE.Group();
+    let panoSphere = null;
+    const panoLoader = new THREE.TextureLoader();
+
+    function showPanoramaFor(node) {
+      if (!node || !node.pano) return;
+      while (panoGroup.children.length) panoGroup.remove(panoGroup.children[0]);
+      if (panoSphere && panoSphere.material && panoSphere.material.map) panoSphere.material.map.dispose();
+      const tex = panoLoader.load(node.pano);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide });
+      panoSphere = new THREE.Mesh(new THREE.SphereGeometry(90, 64, 40), mat);
+      panoGroup.add(panoSphere);
+      panoGroup.position.set(node.x, node.y + walkHeight, node.z);
+      scene.add(panoGroup);
+      statusEl.textContent = `Panorama loaded: ${node.name}`;
+    }
+
+    async function setMode(nextMode) {
+      if (mode === nextMode) return;
+      stopAutoFollow();
+      mode = nextMode;
+      document.getElementById("mapMode").classList.toggle("active", nextMode === "map");
+      document.getElementById("walkMode").classList.toggle("active", nextMode === "walk");
+      document.getElementById("panoMode").classList.toggle("active", nextMode === "panorama");
+
+      if (nextMode === "map") {
+        walkControls.unlock();
+        controls.enabled = true;
+        if (panoGroup.parent) scene.remove(panoGroup);
+        hintEl.textContent = "Mode: Map. Click a room to inspect and route.";
+        await smoothMoveCamera(new THREE.Vector3(42, 34, 40), new THREE.Vector3(0, 6, 0), 650);
+      } else if (nextMode === "walk") {
+        if (panoGroup.parent) scene.remove(panoGroup);
+        controls.enabled = false;
+        const startNode = byId.get(document.getElementById("start").value);
+        camera.position.set(startNode.x, startNode.y + walkHeight, startNode.z);
+        hintEl.textContent = "Mode: Walk. Click scene for pointer lock, then move with WASD and mouse look.";
+      } else {
+        walkControls.unlock();
+        controls.enabled = false;
+        const node = selectedNode || byId.get(document.getElementById("end").value);
+        showPanoramaFor(node);
+        hintEl.textContent = "Mode: Panorama. Drag to look around. Click Map/Walk to exit.";
+      }
+    }
+
+    function onPointerMove(ev) {
+      mouse.x = (ev.clientX / window.innerWidth) * 2 - 1;
+      mouse.y = -(ev.clientY / window.innerHeight) * 2 + 1;
+    }
+
+    function updateHover() {
+      if (mode !== "map") return;
+      raycaster.setFromCamera(mouse, camera);
+      const hit = raycaster.intersectObjects(pickables, false)[0];
+      pickables.forEach((m) => {
+        if (m.material.color) m.material.color.setHex(m.userData.baseColor);
+        m.material.opacity = m.userData.baseOpacity ?? 0.8;
+      });
+      if (hit && hit.object.userData.nodeId) {
+        if (hit.object.material.color) hit.object.material.color.setHex(0xffffff);
+        hit.object.material.opacity = Math.min(1, (hit.object.userData.baseOpacity ?? 0.8) + 0.15);
+        renderer.domElement.style.cursor = "pointer";
+      } else {
+        renderer.domElement.style.cursor = "default";
+      }
+    }
+
+    function showPopup(node, x, y) {
+      selectedNode = node;
+      document.getElementById("popupTitle").textContent = node.name;
+      document.getElementById("popupInfo").textContent = `Floor ${node.floor} - ${node.type}`;
+      popup.style.left = `${Math.min(window.innerWidth - 220, x)}px`;
+      popup.style.top = `${Math.min(window.innerHeight - 130, y)}px`;
+      popup.style.display = "block";
+    }
+
+    async function onClick(ev) {
+      if (mode === "walk") {
+        if (!walkControls.isLocked) walkControls.lock();
+        return;
+      }
+      if (mode !== "map") return;
+      raycaster.setFromCamera(mouse, camera);
+      const hit = raycaster.intersectObjects(pickables, false)[0];
+      if (!hit || !hit.object.userData.nodeId) {
+        popup.style.display = "none";
+        return;
+      }
+      const node = byId.get(hit.object.userData.nodeId);
+      showPopup(node, ev.clientX, ev.clientY);
+      await smoothMoveCamera(
+        new THREE.Vector3(node.x + 8, node.y + 8, node.z + 8),
+        new THREE.Vector3(node.x, node.y + 3, node.z),
+        450
+      );
+    }
+
+    function toggleFloor(floor) {
+      currentFloorVisible[floor] = !currentFloorVisible[floor];
+      floorGroups[floor].visible = currentFloorVisible[floor];
+      document.getElementById(floor === 1 ? "f1Btn" : "f2Btn").classList.toggle("active", currentFloorVisible[floor]);
+    }
+
+    function doSearch(q) {
+      const el = document.getElementById("searchResults");
+      const term = q.trim().toLowerCase();
+      if (!term) { el.style.display = "none"; return; }
+      const hits = roomNodes.filter((n) => n.name.toLowerCase().includes(term));
+      el.innerHTML = "";
+      hits.forEach((n) => {
+        const item = document.createElement("div");
+        item.className = "search-item";
+        item.textContent = `${n.name} (F${n.floor})`;
+        item.onclick = async () => {
+          document.getElementById("end").value = n.id;
+          el.style.display = "none";
+          document.getElementById("search").value = "";
+          await smoothMoveCamera(new THREE.Vector3(n.x + 10, n.y + 8, n.z + 10), new THREE.Vector3(n.x, n.y, n.z), 550);
+        };
+        el.appendChild(item);
+      });
+      el.style.display = hits.length ? "block" : "none";
+    }
+
+    function updateWalk(delta) {
+      if (mode !== "walk" || !walkControls.isLocked) return;
+      const prev = camera.position.clone();
+      const speed = 8.5;
+      walkVelocity.set(0, 0, 0);
+      if (keyState.w) walkVelocity.z -= speed * delta;
+      if (keyState.s) walkVelocity.z += speed * delta;
+      if (keyState.a) walkVelocity.x -= speed * delta;
+      if (keyState.d) walkVelocity.x += speed * delta;
+      walkControls.moveRight(walkVelocity.x);
+      walkControls.moveForward(walkVelocity.z);
+      const y = camera.position.y;
+      const clampedFloor = y < 6 ? 0 : 12;
+      camera.position.y = clampedFloor + walkHeight;
+      camera.position.x = THREE.MathUtils.clamp(camera.position.x, -34, 34);
+      camera.position.z = THREE.MathUtils.clamp(camera.position.z, -34, 34);
+
+      const blocked = pickables.some((m) => {
+        const p = m.position;
+        const r = m.userData.nodeType === "corridor" ? 1.2 : m.userData.nodeType === "room" ? 3.2 : 2.0;
+        const dx = camera.position.x - p.x;
+        const dz = camera.position.z - p.z;
+        const dy = Math.abs(camera.position.y - (p.y + walkHeight - 2.5));
+        return dy < 7 && (dx * dx + dz * dz) < (r * r);
+      });
+      if (blocked) {
+        camera.position.copy(prev);
+      }
+
+      controls.target.copy(camera.position).add(walkControls.getDirection(new THREE.Vector3()).multiplyScalar(3));
+    }
+
+    function updateMinimap() {
+      const camDotPos = new THREE.Vector3(camera.position.x, 1.2, camera.position.z);
+      if (!window._camDot) {
+        const dot = new THREE.Mesh(new THREE.CircleGeometry(1.1, 20), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+        dot.rotation.x = -Math.PI / 2;
+        window._camDot = dot;
+        minimapScene.add(dot);
+      }
+      window._camDot.position.copy(camDotPos);
+      minimapRenderer.render(minimapScene, minimapCamera);
+    }
+
+    function resize() {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      minimapRenderer.setSize(minimapWrap.clientWidth, minimapWrap.clientHeight);
+    }
+
+    function bindUi() {
+      document.getElementById("routeBtn").onclick = routeAndVisualize;
+      document.getElementById("autoBtn").onclick = autoFollow;
+      document.getElementById("mapMode").onclick = () => setMode("map");
+      document.getElementById("walkMode").onclick = () => setMode("walk");
+      document.getElementById("panoMode").onclick = () => setMode("panorama");
+      document.getElementById("voiceBtn").onclick = (ev) => {
+        voiceEnabled = !voiceEnabled;
+        ev.target.classList.toggle("active", voiceEnabled);
+        ev.target.textContent = voiceEnabled ? "Voice ON" : "Voice OFF";
+      };
+      document.getElementById("resetBtn").onclick = () => setMode("map");
+      document.getElementById("stairsRoute").onclick = () => {
+        preferredVerticalMode = "stairs";
+        document.getElementById("stairsRoute").classList.add("active");
+        document.getElementById("elevatorRoute").classList.remove("active");
+        routeAndVisualize();
+      };
+      document.getElementById("elevatorRoute").onclick = () => {
+        preferredVerticalMode = "elevator";
+        document.getElementById("elevatorRoute").classList.add("active");
+        document.getElementById("stairsRoute").classList.remove("active");
+        routeAndVisualize();
+      };
+      document.getElementById("f1Btn").onclick = () => toggleFloor(1);
+      document.getElementById("f2Btn").onclick = () => toggleFloor(2);
+      document.getElementById("search").oninput = (e) => doSearch(e.target.value);
+      document.getElementById("popupSetStart").onclick = () => {
+        if (!selectedNode) return;
+        document.getElementById("start").value = selectedNode.id;
+        popup.style.display = "none";
+      };
+      document.getElementById("popupSetEnd").onclick = async () => {
+        if (!selectedNode) return;
+        document.getElementById("end").value = selectedNode.id;
+        popup.style.display = "none";
+        await routeAndVisualize();
+      };
+      document.addEventListener("keydown", (e) => {
+        const k = e.key.toLowerCase();
+        if (k in keyState) keyState[k] = true;
+      });
+      document.addEventListener("keyup", (e) => {
+        const k = e.key.toLowerCase();
+        if (k in keyState) keyState[k] = false;
+      });
+      document.addEventListener("click", (e) => {
+        if (!popup.contains(e.target) && e.target !== renderer.domElement) popup.style.display = "none";
+      });
+      renderer.domElement.addEventListener("mousemove", onPointerMove);
+      renderer.domElement.addEventListener("click", onClick);
+      window.addEventListener("resize", resize);
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const now = performance.now();
+      if (!window._last) window._last = now;
+      const delta = Math.min(0.04, (now - window._last) / 1000);
+      window._last = now;
+      if (mode === "map") controls.update();
+      updateWalk(delta);
+      updateHover();
+      if (routeLine) routeLine.material.opacity = 0.74 + Math.sin(now * 0.003) * 0.12;
+      if (gpsMarker.visible && gpsMarker.children[1]) {
+        const r = gpsMarker.children[1];
+        const s = 1 + Math.sin(now * 0.005) * 0.24;
+        r.scale.setScalar(s);
+        r.material.opacity = 0.32 + Math.sin(now * 0.006) * 0.16;
+      }
+      pickables.forEach((m) => {
+        if (m.userData.nodeType === "room" || m.userData.nodeType === "stairs" || m.userData.nodeType === "elevator") {
+          m.lookAt(camera.position.x, m.position.y, camera.position.z);
+        }
+      });
+      renderer.render(scene, camera);
+      updateMinimap();
+    }
+
+    function init() {
+      createBuilding();
+      fillSelectors();
+      bindUi();
+      gpsMarker = makeGpsMarker();
+      routeAndVisualize();
+      animate();
+    }
+
+    init();
+  </script>
+</body>
+</html>
